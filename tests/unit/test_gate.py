@@ -73,6 +73,28 @@ def test_client_storage_refuses_a_project_without_a_key_before_touching_firestor
         gate.client_storage(replace(GATE, firestore_project="project-test"))
 
 
+@pytest.mark.anyio
+async def test_the_gate_never_fetches_client_metadata_documents(monkeypatch, fastmcp_home):
+    from fastmcp.server.auth.cimd import CIMDFetcher
+    fetched = []
+
+    async def fetch(self, client_id_url):
+        fetched.append(client_id_url)
+        raise AssertionError("CIMD fetch attempted")
+
+    monkeypatch.setattr(CIMDFetcher, "fetch", fetch)
+    assert await gate.build_auth(GATE).get_client("https://attacker.example/client.json") is None
+    assert fetched == []
+
+
+@pytest.mark.anyio
+async def test_the_authorization_server_metadata_does_not_advertise_client_metadata_documents(fastmcp_home):
+    app = server.create_app(gate=GATE).http_app(path="/mcp")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://ttc.example") as http:
+        meta = (await http.get("/.well-known/oauth-authorization-server")).json()
+    assert meta["registration_endpoint"] and not meta.get("client_id_metadata_document_supported")
+
+
 def test_create_app_gates_only_when_asked():
     plain = server.create_app()
     gated = server.create_app(gate=GATE)
