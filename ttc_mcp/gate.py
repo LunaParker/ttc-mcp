@@ -51,5 +51,6 @@ def client_storage(gate: Gate):
 def build_auth(gate: Gate):
     from fastmcp.server.auth.providers.google import GoogleProvider
 
+    # No client-ID URL fetches: claude.ai and Claude Code fall back to dynamic registration.
     return GoogleProvider(client_id=gate.client_id, client_secret=gate.client_secret, base_url=gate.base_url, required_scopes=SCOPES,
-                          jwt_signing_key=gate.jwt_signing_key, client_storage=client_storage(gate), require_authorization_consent="remember")
+                          jwt_signing_key=gate.jwt_signing_key, client_storage=client_storage(gate), require_authorization_consent="remember", enable_cimd=False)
