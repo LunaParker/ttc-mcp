@@ -95,7 +95,7 @@ A half-configured gate refuses to start, and so does a bucket the service cannot
 
 ## Security
 
-- The gate runs in-process: FastMCP's Google provider with dynamic client registration and remembered consent, then an email allowlist checked on every request. Anything else gets a JSON-RPC authorization error, not a 500.
+- The gate runs in-process: FastMCP's Google provider with dynamic client registration and consent asked at every sign-in, then an email allowlist checked on every request. Anything else gets a JSON-RPC authorization error, not a 500.
 - The only secrets are the gate's own, in Secret Manager, readable by the service's account only. The Job holds none.
 - The data is public and read-only, and no tool can act on the TTC or on anyone's accounts.
 - The bucket is private with uniform access; the service can only read it.
