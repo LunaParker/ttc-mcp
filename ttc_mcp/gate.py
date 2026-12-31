@@ -1,5 +1,5 @@
 """Spec 6.9: the in-process Google OAuth gate. Authentication is GoogleProvider (dynamic client registration,
-consent remembered); authorization is the email allowlist, checked on every request."""
+consent asked every time); authorization is the email allowlist, checked on every request."""
 from __future__ import annotations
 
 from typing import Any
@@ -12,6 +12,7 @@ from ttc_mcp.config import Gate
 
 SCOPES = ["openid", "email"]
 PREFIX = "ttc"
+CLIENT_REDIRECTS = ["https://claude.ai/api/mcp/auth_callback", "http://localhost:*", "http://127.0.0.1:*"]
 
 
 class EmailAllowlist(Middleware):
@@ -53,4 +54,6 @@ def build_auth(gate: Gate):
 
     # No client-ID URL fetches: claude.ai and Claude Code fall back to dynamic registration.
     return GoogleProvider(client_id=gate.client_id, client_secret=gate.client_secret, base_url=gate.base_url, required_scopes=SCOPES,
-                          jwt_signing_key=gate.jwt_signing_key, client_storage=client_storage(gate), require_authorization_consent="remember", enable_cimd=False)
+                          jwt_signing_key=gate.jwt_signing_key, client_storage=client_storage(gate), enable_cimd=False,
+                          # Asked every time, and only Claude or this computer can be sent a sign-in code.
+                          require_authorization_consent=True, allowed_client_redirect_uris=CLIENT_REDIRECTS)

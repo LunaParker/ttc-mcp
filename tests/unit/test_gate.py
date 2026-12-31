@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastmcp.exceptions import AuthorizationError
+from starlette.applications import Starlette
 
 from ttc_mcp import gate, server
 from ttc_mcp.config import Gate
@@ -65,6 +67,69 @@ async def test_without_a_project_oauth_state_is_encrypted_on_disk_and_survives_a
     assert got is not None and got.client_id == "client-test"
     stored = [p.read_bytes() for p in (fastmcp_home / "oauth-proxy").rglob("*client_test*.json")]
     assert stored and all(b"auth_callback" not in b for b in stored)
+
+
+CLAUDE = "https://claude.ai/api/mcp/auth_callback"
+
+
+@pytest.fixture
+async def browser(fastmcp_home):
+    """One browser, with its cookies, in front of the gate's own routes."""
+    app = Starlette(routes=gate.build_auth(GATE).get_routes(mcp_path="/mcp"))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://ttc.example") as client:
+        yield client
+
+
+async def _register(browser, redirect_uri):
+    client = {"client_name": "Claude", "redirect_uris": [redirect_uri], "token_endpoint_auth_method": "none"}
+    return await browser.post("/register", json=client)
+
+
+async def _authorize(browser, client_id, redirect_uri):
+    """Opens a sign-in link the way a pasted one opens."""
+    query = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        "code_challenge_method": "S256",
+        "state": "state",
+    }
+    return await browser.get("/authorize", params=query, headers={"Sec-Fetch-Site": "none"})
+
+
+async def _consent_page(browser, client_id):
+    location = (await _authorize(browser, client_id, CLAUDE)).headers["location"]
+    assert location.startswith("https://ttc.example/consent?")
+    return await browser.get(location, headers={"Sec-Fetch-Site": "none"})
+
+
+@pytest.mark.anyio
+async def test_consent_is_asked_again_after_a_yes(browser):
+    client_id = (await _register(browser, CLAUDE)).json()["client_id"]
+    page = await _consent_page(browser, client_id)
+    assert page.status_code == 200
+    fields = dict(re.findall(r'name="(txn_id|csrf_token)" value="([^"]+)"', page.text))
+    yes = await browser.post("/consent", data={**fields, "action": "approve"}, headers={"Sec-Fetch-Site": "same-origin"})
+    assert yes.headers["location"].startswith("https://accounts.google.com/")
+    assert (await _consent_page(browser, client_id)).status_code == 200
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "redirect_uri, allowed",
+    [
+        (CLAUDE, True),
+        ("http://localhost:51234/callback", True),
+        ("http://127.0.0.1:51234/callback", True),
+        ("https://claude.ai.example.com/api/mcp/auth_callback", False),
+        ("https://example.com/callback", False),
+    ],
+)
+async def test_a_sign_in_code_goes_only_to_claude_or_this_computer(browser, redirect_uri, allowed):
+    client_id = (await _register(browser, redirect_uri)).json().get("client_id", "refused")
+    started = await _authorize(browser, client_id, redirect_uri)
+    assert started.headers.get("location", "").startswith("https://ttc.example/consent?") is allowed
 
 
 def test_client_storage_refuses_a_project_without_a_key_before_touching_firestore(monkeypatch):
